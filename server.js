@@ -22,7 +22,7 @@ app.get('/', (req, res) => {
 });
 
 app.post('/render', async (req, res) => {
-  const { image_before, image_after, bgm_url } = req.body;
+  const { image_before, image_after } = req.body;
   if (!image_before || !image_after) {
     return res.status(400).json({ error: 'image_before and image_after are required' });
   }
@@ -30,23 +30,21 @@ app.post('/render', async (req, res) => {
   const jobId = Date.now().toString();
   const img1 = path.join('/tmp', `${jobId}_1.png`);
   const img2 = path.join('/tmp', `${jobId}_2.png`);
-  const audio = path.join('/tmp', `${jobId}_bgm.mp3`);
+  const audio = path.join(__dirname, 'bgm.mp3');
+  const hasBgm = fs.existsSync(audio);
   const out = path.join('/tmp', `${jobId}_out.mp4`);
 
   try {
     await downloadFile(image_before, img1);
     await downloadFile(image_after, img2);
-    if (bgm_url) {
-      await downloadFile(bgm_url, audio);
-    }
 
     const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
     const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=64:borderw=6:bordercolor=black:x=(w-text_w)/2:y=110," +
                     "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=64:borderw=6:bordercolor=black:x=(w-text_w)/2:y=195";
 
     let cmd = `ffmpeg -y -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=1080x1920:r=30" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
-    if (bgm_url) {
-      cmd += `-i "${audio}" `;
+    if (hasBgm) {
+      cmd += `-stream_loop -1 -i "${audio}" `;
     }
 
     const filter = [
@@ -63,7 +61,7 @@ app.post('/render', async (req, res) => {
     ].join(';');
 
     cmd += `-filter_complex "${filter}" -map "[vout]" `;
-    if (bgm_url) {
+    if (hasBgm) {
       cmd += `-map 4:a -shortest -c:a aac -b:a 128k `;
     }
     cmd += `-c:v libx264 -pix_fmt yuv420p -r 30 -t 21 "${out}"`;
@@ -74,7 +72,7 @@ app.post('/render', async (req, res) => {
         return res.status(500).json({ error: 'FFmpeg failed', details: stderr });
       }
       res.sendFile(out, () => {
-        [img1, img2, audio, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
+        [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
       });
     });
   } catch (err) {
