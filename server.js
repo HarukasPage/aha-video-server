@@ -39,22 +39,22 @@ app.post('/render', async (req, res) => {
     await downloadFile(image_after, img2);
 
     const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-    const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=64:borderw=6:bordercolor=black:x=(w-text_w)/2:y=110," +
-                    "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=64:borderw=6:bordercolor=black:x=(w-text_w)/2:y=195";
+    const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=44:borderw=4:bordercolor=black:x=(w-text_w)/2:y=70," +
+                    "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=44:borderw=4:bordercolor=black:x=(w-text_w)/2:y=130";
 
-    let cmd = `ffmpeg -y -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=1080x1920:r=24" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
+    let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=720x1280:r=15" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
     if (hasBgm) {
       cmd += `-stream_loop -1 -i "${audio}" `;
     }
 
     const filter = [
       // 0〜2秒: 正解画像 + 上部テキスト
-      `[0:v]fps=24,scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
+      `[0:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
       // 2〜3.5秒: 暗転 + START + 上部テキスト
-      `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=130:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
-      // 3.5〜21秒: メモリ超節約型のフェードイン合成（17.5秒かけてゆっくり変化）
-      `[2:v]fps=24,scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v_b]`,
-      `[3:v]fps=24,scale=1080:1080:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p,fade=t=in:st=0:d=17.5:alpha=1[v_a]`,
+      `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=90:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
+      // 3.5〜21秒: 超軽量・省メモリフェードイン合成（17.5秒かけてゆっくり変化）
+      `[2:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v_b]`,
+      `[3:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p,fade=t=in:st=0:d=17.5:alpha=1[v_a]`,
       `[v_b][v_a]overlay=0:0:format=auto[v_aha]`,
       // 全体を結合（合計21秒）
       `[v_intro][v_start][v_aha]concat=n=3:v=1:a=0[vout]`
@@ -64,7 +64,7 @@ app.post('/render', async (req, res) => {
     if (hasBgm) {
       cmd += `-map 4:a -shortest -c:a aac -b:a 128k `;
     }
-    cmd += `-c:v libx264 -preset ultrafast -crf 25 -pix_fmt yuv420p -r 24 -t 21 "${out}"`;
+    cmd += `-c:v libx264 -preset ultrafast -crf 24 -pix_fmt yuv420p -r 15 -t 21 "${out}"`;
 
     exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
       if (error) {
