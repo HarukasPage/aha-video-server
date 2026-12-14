@@ -38,7 +38,7 @@ app.post('/render', async (req, res) => {
   (async () => {
     const img1 = path.join('/tmp', `${jobId}_1.png`);
     const img2 = path.join('/tmp', `${jobId}_2.png`);
-    const audio = path.join(__dirname, 'bgm.mp3');
+    const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
     const hasBgm = fs.existsSync(audio);
     const out = path.join('/tmp', `${jobId}_out.mp4`);
 
