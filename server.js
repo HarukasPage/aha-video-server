@@ -37,26 +37,20 @@ app.post('/run-all', async (req, res) => {
       const tmpHost = ['https://', 'tmpfiles.org'].join('');
       const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
 
-      // 1. OpenAIで1枚目の画像を直接生成
+      // 1. OpenAI (dall-e-3) で1枚目の画像を生成
       const res1 = await axios.post(
         openaiHost + '/v1/images/generations',
-        { model: 'gpt-image-1.5', prompt: base_prompt, size: '1024x1536', quality: 'medium' },
+        { model: 'dall-e-3', prompt: base_prompt, size: '1024x1792', quality: 'standard', response_format: 'b64_json' },
         { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
       );
       fs.writeFileSync(img1, Buffer.from(res1.data.data[0].b64_json, 'base64'));
 
-      // 2. OpenAIで2枚目の画像を直接編集生成
-      const form = new FormData();
-      form.append('model', 'gpt-image-1.5');
-      form.append('image', fs.createReadStream(img1));
-      form.append('prompt', edit_prompt);
-      form.append('size', '1024x1536');
-      form.append('quality', 'medium');
-
+      // 2. OpenAI (dall-e-3) で2枚目の画像を生成
+      const afterPrompt = `${base_prompt}. IMPORTANT CHANGE: ${edit_prompt}. Keep the exact same background, composition, character pose, and text.`;
       const res2 = await axios.post(
-        openaiHost + '/v1/images/edits',
-        form,
-        { headers: { Authorization: `Bearer ${openaiKey}`, ...form.getHeaders() } }
+        openaiHost + '/v1/images/generations',
+        { model: 'dall-e-3', prompt: afterPrompt, size: '1024x1792', quality: 'standard', response_format: 'b64_json' },
+        { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
       );
       fs.writeFileSync(img2, Buffer.from(res2.data.data[0].b64_json, 'base64'));
 
