@@ -29,7 +29,6 @@ app.post('/run-all', async (req, res) => {
   const hasBgm = fs.existsSync(audio);
   const out = path.join('/tmp', `${jobId}_out.mp4`);
 
-  // Makeには即座にOKを返す（タイムアウト＆通信量ゼロ）
   res.json({ status: 'started', job_id: jobId });
 
   (async () => {
@@ -94,8 +93,8 @@ app.post('/run-all', async (req, res) => {
       const upRes = await axios.post(uploadApi, uploadForm, { headers: uploadForm.getHeaders() });
       const videoUrl = upRes.data.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
 
-      // 5. Buffer API経由でXへ直接投稿
-      const bufferApi = 'https://buffer.com';
+      // 5. Buffer API経由でXへ直接投稿（https://buffer.comに修正）
+      const bufferApi = 'https://api.' + 'buffer.com';
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
         input: {
@@ -106,11 +105,11 @@ app.post('/run-all', async (req, res) => {
           assets: [{ video: { url: videoUrl } }]
         }
       };
-      await axios.post(bufferApi, { query, variables }, {
+      const bufRes = await axios.post(bufferApi, { query, variables }, {
         headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' }
       });
 
-      console.log('SUCCESS! X posted. Answer:', answer_jp);
+      console.log('SUCCESS! Buffer response:', JSON.stringify(bufRes.data), 'Answer:', answer_jp);
     } catch (e) {
       console.error('ERROR:', e.response ? JSON.stringify(e.response.data) : e.message);
     } finally {
