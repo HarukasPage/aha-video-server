@@ -23,7 +23,6 @@ app.get('/', (req, res) => {
   res.send('Aha Video Server is running!');
 });
 
-// 1. 動画生成の受付（1秒以内に即座にjobIdを返すので絶対にタイムアウトしない）
 app.post('/render', async (req, res) => {
   const { image_before, image_after } = req.body;
   if (!image_before || !image_after) {
@@ -34,11 +33,10 @@ app.post('/render', async (req, res) => {
   jobs[jobId] = { status: 'processing' };
   res.json({ job_id: jobId });
 
-  // 裏側で動画生成とアップロードを実行
   (async () => {
     const img1 = path.join('/tmp', `${jobId}_1.png`);
     const img2 = path.join('/tmp', `${jobId}_2.png`);
-    const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
+    const audio = path.join(__dirname, 'b親愛なる仲間たちとのメモリー的なBGM_2.mp3');
     const hasBgm = fs.existsSync(audio);
     const out = path.join('/tmp', `${jobId}_out.mp4`);
 
@@ -47,8 +45,8 @@ app.post('/render', async (req, res) => {
       await downloadFile(image_after, img2);
 
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-      const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=44:borderw=4:bordercolor=black:x=(w-text_w)/2:y=70," +
-                      "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=44:borderw=4:bordercolor=black:x=(w-text_w)/2:y=130";
+      const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=46:borderw=4:bordercolor=black:x=(w-text_w)/2:y=70," +
+                      "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=46:borderw=4:bordercolor=black:x=(w-text_w)/2:y=130";
 
       let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=720x1280:r=15" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) {
@@ -57,10 +55,10 @@ app.post('/render', async (req, res) => {
 
       const filter = [
         `[0:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
-        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=90:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
-        `[2:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v_b]`,
-        `[3:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p,fade=t=in:st=0:d=17.5:alpha=1[v_a]`,
-        `[v_b][v_a]overlay=0:0:format=auto[v_aha]`,
+        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=95:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
+        `[2:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_b]`,
+        `[3:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_a]`,
+        `[v_b][v_a]blend=all_expr='A*(1-T/17.5)+B*(T/17.5)'[v_aha]`,
         `[v_intro][v_start][v_aha]concat=n=3:v=1:a=0[vout]`
       ].join(';');
 
@@ -68,7 +66,7 @@ app.post('/render', async (req, res) => {
       if (hasBgm) {
         cmd += `-map 4:a -shortest -c:a aac -b:a 128k `;
       }
-      cmd += `-c:v libx264 -preset ultrafast -crf 24 -pix_fmt yuv420p -r 15 -t 21 "${out}"`;
+      cmd += `-c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -r 15 -t 21 "${out}"`;
 
       exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
         if (error) {
@@ -96,7 +94,6 @@ app.post('/render', async (req, res) => {
   })();
 });
 
-// 2. 出来上がった動画URLの受け取り（1秒以内に即座にURLを返す）
 app.get('/status/:jobId', (req, res) => {
   const job = jobs[req.params.jobId];
   if (!job) return res.status(404).json({ error: 'Job not found' });
