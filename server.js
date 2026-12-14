@@ -34,16 +34,14 @@ app.post('/run-all', async (req, res) => {
   (async () => {
     try {
       // 1. OpenAIで1枚目の画像を直接生成
-      const urlGen = 'https://openai.com' + '/v1/images/generations';
       const res1 = await axios.post(
-        urlGen,
+        'https://openai.com',
         { model: 'gpt-image-1', prompt: base_prompt, size: '1024x1536', quality: 'medium' },
-        { headers: { Authorization: `Bearer ${openaiKey}` } }
+        { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
       );
       fs.writeFileSync(img1, Buffer.from(res1.data.data[0].b64_json, 'base64'));
 
       // 2. OpenAIで2枚目の画像を直接編集生成
-      const urlEdit = 'https://openai.com' + '/v1/images/edits';
       const form = new FormData();
       form.append('model', 'gpt-image-1');
       form.append('image', fs.createReadStream(img1));
@@ -52,7 +50,7 @@ app.post('/run-all', async (req, res) => {
       form.append('quality', 'medium');
 
       const res2 = await axios.post(
-        urlEdit,
+        'https://openai.com',
         form,
         { headers: { Authorization: `Bearer ${openaiKey}`, ...form.getHeaders() } }
       );
@@ -60,8 +58,8 @@ app.post('/run-all', async (req, res) => {
 
       // 3. FFmpegで21秒動画（BGM付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-      const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55," +
-                      "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105";
+      const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55,` +
+                      `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105`;
 
       let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=576x1024:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) cmd += `-stream_loop -1 -i "${audio}" `;
@@ -87,14 +85,16 @@ app.post('/run-all', async (req, res) => {
       });
 
       // 4. tmpfilesへアップロードして直リンク取得
-      const uploadApi = 'https://tmpfiles.org' + '/api/v1/upload';
       const uploadForm = new FormData();
       uploadForm.append('file', fs.createReadStream(out));
-      const upRes = await axios.post(uploadApi, uploadForm, { headers: uploadForm.getHeaders() });
+      const upRes = await axios.post(
+        'https://tmpfiles.org',
+        uploadForm,
+        { headers: uploadForm.getHeaders() }
+      );
       const videoUrl = upRes.data.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
 
-      // 5. Buffer API経由でXへ直接投稿（https://buffer.comに修正）
-      const bufferApi = 'https://api.' + 'buffer.com';
+      // 5. Buffer API経由でXへ直接投稿
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
         input: {
@@ -105,9 +105,11 @@ app.post('/run-all', async (req, res) => {
           assets: [{ video: { url: videoUrl } }]
         }
       };
-      const bufRes = await axios.post(bufferApi, { query, variables }, {
-        headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' }
-      });
+      const bufRes = await axios.post(
+        'https://buffer.com',
+        { query, variables },
+        { headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' } }
+      );
 
       console.log('SUCCESS! Buffer response:', JSON.stringify(bufRes.data), 'Answer:', answer_jp);
     } catch (e) {
