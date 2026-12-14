@@ -7,7 +7,15 @@ const path = require('path');
 const app = express();
 app.use(express.json());
 
-const jobs = {};
+function saveJob(jobId, data) {
+  fs.writeFileSync(path.join('/tmp', `${jobId}_status.json`), JSON.stringify(data));
+}
+
+function getJob(jobId) {
+  const file = path.join('/tmp', `${jobId}_status.json`);
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
 
 async function downloadFile(url, dest) {
   const response = await axios({ url, responseType: 'stream' });
@@ -30,13 +38,13 @@ app.post('/render', async (req, res) => {
   }
 
   const jobId = Date.now().toString();
-  jobs[jobId] = { status: 'processing' };
+  saveJob(jobId, { status: 'processing' });
   res.json({ job_id: jobId });
 
   (async () => {
     const img1 = path.join('/tmp', `${jobId}_1.png`);
     const img2 = path.join('/tmp', `${jobId}_2.png`);
-    const audio = path.join(__dirname, 'b親愛なる仲間たちとのメモリー的なBGM_2.mp3');
+    const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
     const hasBgm = fs.existsSync(audio);
     const out = path.join('/tmp', `${jobId}_out.mp4`);
 
@@ -45,19 +53,19 @@ app.post('/render', async (req, res) => {
       await downloadFile(image_after, img2);
 
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-      const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=46:borderw=4:bordercolor=black:x=(w-text_w)/2:y=70," +
-                      "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=46:borderw=4:bordercolor=black:x=(w-text_w)/2:y=130";
+      const topText = "drawtext=fontfile='" + fontPath + "':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55," +
+                      "drawtext=fontfile='" + fontPath + "':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105";
 
-      let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=720x1280:r=15" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
+      let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=576x1024:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) {
         cmd += `-stream_loop -1 -i "${audio}" `;
       }
 
       const filter = [
-        `[0:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
-        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=95:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
-        `[2:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_b]`,
-        `[3:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_a]`,
+        `[0:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
+        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=78:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
+        `[2:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_b]`,
+        `[3:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_a]`,
         `[v_b][v_a]blend=all_expr='A*(1-T/17.5)+B*(T/17.5)'[v_aha]`,
         `[v_intro][v_start][v_aha]concat=n=3:v=1:a=0[vout]`
       ].join(';');
@@ -66,36 +74,37 @@ app.post('/render', async (req, res) => {
       if (hasBgm) {
         cmd += `-map 4:a -shortest -c:a aac -b:a 128k `;
       }
-      cmd += `-c:v libx264 -preset veryfast -crf 21 -pix_fmt yuv420p -r 15 -t 21 "${out}"`;
+      cmd += `-c:v libx264 -preset ultrafast -crf 21 -pix_fmt yuv420p -r 12 -t 21 "${out}"`;
 
       exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
         if (error) {
-          jobs[jobId] = { status: 'error', details: stderr };
+          saveJob(jobId, { status: 'error', details: stderr });
           return;
         }
-        exec(`curl -s -F "file=@${out}" tmpfiles.org`, (curlErr, curlOut) => {
+        const uploadApi = 'https://tmpfiles.org' + '/api/v1/upload';
+        exec(`curl -s -F "file=@${out}" "${uploadApi}"`, (curlErr, curlOut) => {
           [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
           if (curlErr) {
-            jobs[jobId] = { status: 'error', details: curlErr.message };
+            saveJob(jobId, { status: 'error', details: curlErr.message });
             return;
           }
           try {
             const parsed = JSON.parse(curlOut);
             const directUrl = parsed.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
-            jobs[jobId] = { status: 'done', video_url: directUrl };
+            saveJob(jobId, { status: 'done', video_url: directUrl });
           } catch (e) {
-            jobs[jobId] = { status: 'error', details: curlOut };
+            saveJob(jobId, { status: 'error', details: curlOut });
           }
         });
       });
     } catch (err) {
-      jobs[jobId] = { status: 'error', details: err.message };
+      saveJob(jobId, { status: 'error', details: err.message });
     }
   })();
 });
 
 app.get('/status/:jobId', (req, res) => {
-  const job = jobs[req.params.jobId];
+  const job = getJob(req.params.jobId);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   res.json(job);
 });
