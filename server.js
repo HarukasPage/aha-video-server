@@ -73,7 +73,7 @@ app.post('/render', async (req, res) => {
           jobs[jobId] = { status: 'error', details: stderr };
           return;
         }
-        exec(`curl -s -F "file=@${out}" https://tmpfiles.org`, (curlErr, curlOut) => {
+        exec(`curl -s -F "file=@${out}" tmpfiles.org`, (curlErr, curlOut) => {
           [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
           if (curlErr) {
             jobs[jobId] = { status: 'error', details: curlErr.message };
