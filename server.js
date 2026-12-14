@@ -40,14 +40,14 @@ app.post('/run-all', async (req, res) => {
       // 1. OpenAIで1枚目の画像を直接生成
       const res1 = await axios.post(
         openaiHost + '/v1/images/generations',
-        { model: 'gpt-image-1', prompt: base_prompt, size: '1024x1536', quality: 'medium' },
+        { model: 'gpt-image-1.5', prompt: base_prompt, size: '1024x1536', quality: 'medium' },
         { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
       );
       fs.writeFileSync(img1, Buffer.from(res1.data.data[0].b64_json, 'base64'));
 
       // 2. OpenAIで2枚目の画像を直接編集生成
       const form = new FormData();
-      form.append('model', 'gpt-image-1');
+      form.append('model', 'gpt-image-1.5');
       form.append('image', fs.createReadStream(img1));
       form.append('prompt', edit_prompt);
       form.append('size', '1024x1536');
