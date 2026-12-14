@@ -48,15 +48,11 @@ app.post('/render', async (req, res) => {
     }
 
     const filter = [
-      // 0〜2秒: 正解画像 + 上部テキスト
       `[0:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
-      // 2〜3.5秒: 暗転 + START + 上部テキスト
       `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=90:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
-      // 3.5〜21秒: 超軽量・省メモリフェードイン合成（17.5秒かけてゆっくり変化）
       `[2:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v_b]`,
       `[3:v]fps=15,scale=720:720:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuva420p,fade=t=in:st=0:d=17.5:alpha=1[v_a]`,
       `[v_b][v_a]overlay=0:0:format=auto[v_aha]`,
-      // 全体を結合（合計21秒）
       `[v_intro][v_start][v_aha]concat=n=3:v=1:a=0[vout]`
     ].join(';');
 
@@ -71,8 +67,19 @@ app.post('/render', async (req, res) => {
         console.error(stderr);
         return res.status(500).json({ error: 'FFmpeg failed', details: stderr });
       }
-      res.sendFile(out, () => {
+
+      exec(`curl -s -F "file=@${out}" https://tmpfiles.org`, (curlErr, curlOut) => {
         [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
+        if (curlErr) {
+          return res.status(500).json({ error: 'Upload failed', details: curlErr.message });
+        }
+        try {
+          const parsed = JSON.parse(curlOut);
+          const directUrl = parsed.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
+          res.json({ video_url: directUrl });
+        } catch (e) {
+          res.status(500).json({ error: 'Invalid upload response', raw: curlOut });
+        }
       });
     });
   } catch (err) {
