@@ -33,9 +33,13 @@ app.post('/run-all', async (req, res) => {
 
   (async () => {
     try {
+      const openaiHost = ['https://', 'api.', 'openai.com'].join('');
+      const tmpHost = ['https://', 'tmpfiles.org'].join('');
+      const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
+
       // 1. OpenAIで1枚目の画像を直接生成
       const res1 = await axios.post(
-        'https://openai.com',
+        openaiHost + '/v1/images/generations',
         { model: 'gpt-image-1', prompt: base_prompt, size: '1024x1536', quality: 'medium' },
         { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
       );
@@ -50,7 +54,7 @@ app.post('/run-all', async (req, res) => {
       form.append('quality', 'medium');
 
       const res2 = await axios.post(
-        'https://openai.com',
+        openaiHost + '/v1/images/edits',
         form,
         { headers: { Authorization: `Bearer ${openaiKey}`, ...form.getHeaders() } }
       );
@@ -88,7 +92,7 @@ app.post('/run-all', async (req, res) => {
       const uploadForm = new FormData();
       uploadForm.append('file', fs.createReadStream(out));
       const upRes = await axios.post(
-        'https://tmpfiles.org',
+        tmpHost + '/api/v1/upload',
         uploadForm,
         { headers: uploadForm.getHeaders() }
       );
@@ -106,7 +110,7 @@ app.post('/run-all', async (req, res) => {
         }
       };
       const bufRes = await axios.post(
-        'https://buffer.com',
+        bufferHost,
         { query, variables },
         { headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' } }
       );
