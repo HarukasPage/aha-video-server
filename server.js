@@ -8,17 +8,26 @@ const path = require('path');
 const app = express();
 app.use(express.json());
 
+async function downloadFile(url, dest) {
+  const response = await axios({ url, responseType: 'stream' });
+  return new Promise((resolve, reject) => {
+    const writer = fs.createWriteStream(dest);
+    response.data.pipe(writer);
+    writer.on('finish', resolve);
+    writer.on('error', reject);
+  });
+}
+
 app.get('/', (req, res) => {
-  res.send('Aha Video All-in-One Server is running!');
+  res.send('Aha Video Hybrid Server is running!');
 });
 
-app.post('/run-all', async (req, res) => {
-  const { base_prompt, edit_prompt, answer_jp } = req.body;
-  if (!base_prompt || !edit_prompt) {
-    return res.status(400).json({ error: 'base_prompt and edit_prompt are required' });
+app.post('/render-and-post', async (req, res) => {
+  const { image_before, image_after, answer_jp } = req.body;
+  if (!image_before || !image_after) {
+    return res.status(400).json({ error: 'image_before and image_after are required' });
   }
 
-  const openaiKey = process.env.OPENAI_API_KEY;
   const bufferToken = process.env.BUFFER_TOKEN;
   const channelId = '6b0c35b08541f09ecbe4d494';
 
@@ -29,32 +38,16 @@ app.post('/run-all', async (req, res) => {
   const hasBgm = fs.existsSync(audio);
   const out = path.join('/tmp', `${jobId}_out.mp4`);
 
+  // Makeには即座にOKを返す（タイムアウト＆動画通信量ゼロ）
   res.json({ status: 'started', job_id: jobId });
 
   (async () => {
     try {
-      const openaiHost = ['https://', 'api.', 'openai.com'].join('');
-      const tmpHost = ['https://', 'tmpfiles.org'].join('');
-      const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
+      // 1. ImgBBから2枚の画像をダウンロード
+      await downloadFile(image_before, img1);
+      await downloadFile(image_after, img2);
 
-      // 1. OpenAI (dall-e-3) で1枚目の画像を生成
-      const res1 = await axios.post(
-        openaiHost + '/v1/images/generations',
-        { model: 'dall-e-3', prompt: base_prompt, size: '1024x1792', quality: 'standard', response_format: 'b64_json' },
-        { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
-      );
-      fs.writeFileSync(img1, Buffer.from(res1.data.data[0].b64_json, 'base64'));
-
-      // 2. OpenAI (dall-e-3) で2枚目の画像を生成
-      const afterPrompt = `${base_prompt}. IMPORTANT CHANGE: ${edit_prompt}. Keep the exact same background, composition, character pose, and text.`;
-      const res2 = await axios.post(
-        openaiHost + '/v1/images/generations',
-        { model: 'dall-e-3', prompt: afterPrompt, size: '1024x1792', quality: 'standard', response_format: 'b64_json' },
-        { headers: { Authorization: `Bearer ${openaiKey}`, 'Content-Type': 'application/json' } }
-      );
-      fs.writeFileSync(img2, Buffer.from(res2.data.data[0].b64_json, 'base64'));
-
-      // 3. FFmpegで21秒動画（BGM付き）を生成
+      // 2. FFmpegで21秒動画（BGM付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
       const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55,` +
                       `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105`;
@@ -82,7 +75,8 @@ app.post('/run-all', async (req, res) => {
         });
       });
 
-      // 4. tmpfilesへアップロードして直リンク取得
+      // 3. tmpfilesへアップロードして直リンク取得
+      const tmpHost = ['https://', 'tmpfiles.org'].join('');
       const uploadForm = new FormData();
       uploadForm.append('file', fs.createReadStream(out));
       const upRes = await axios.post(
@@ -92,7 +86,8 @@ app.post('/run-all', async (req, res) => {
       );
       const videoUrl = upRes.data.data.url.replace('tmpfiles.org/', 'tmpfiles.org/dl/');
 
-      // 5. Buffer API経由でXへ直接投稿
+      // 4. Buffer API経由でXへ直接投稿
+      const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
         input: {
