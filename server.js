@@ -46,19 +46,19 @@ app.post('/render-and-post', async (req, res) => {
       await downloadFile(image_before, img1);
       await downloadFile(image_after, img2);
 
-      // 2. FFmpegで21秒動画（BGM付き・Web最適化faststart付き）を生成
+      // 2. FFmpegで21秒動画（画面いっぱい縦長表示・上部に文字重ね・BGM付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-      const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55,` +
-                      `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105`;
+      const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=55,` +
+                      `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=105`;
 
       let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=576x1024:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) cmd += `-stream_loop -1 -i "${audio}" `;
 
       const filter = [
-        `[0:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1,${topText}[v_intro]`,
+        `[0:v]fps=12,scale=576:1024:force_original_aspect_ratio=increase,crop=576:1024,setsar=1,${topText}[v_intro]`,
         `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=78:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
-        `[2:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_b]`,
-        `[3:v]fps=12,scale=576:576:force_original_aspect_ratio=decrease,pad=576:1024:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v_a]`,
+        `[2:v]fps=12,scale=576:1024:force_original_aspect_ratio=increase,crop=576:1024,setsar=1[v_b]`,
+        `[3:v]fps=12,scale=576:1024:force_original_aspect_ratio=increase,crop=576:1024,setsar=1[v_a]`,
         `[v_b][v_a]blend=all_expr='A*(1-T/17.5)+B*(T/17.5)'[v_aha]`,
         `[v_intro][v_start][v_aha]concat=n=3:v=1:a=0[vout]`
       ].join(';');
