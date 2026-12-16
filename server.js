@@ -46,7 +46,7 @@ app.post('/render-and-post', async (req, res) => {
       await downloadFile(image_before, img1);
       await downloadFile(image_after, img2);
 
-      // 2. FFmpegで21秒動画（BGM付き）を生成
+      // 2. FFmpegで21秒動画（BGM付き・Web最適化faststart付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
       const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=55,` +
                       `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=3:bordercolor=black:x=(w-text_w)/2:y=105`;
@@ -64,8 +64,8 @@ app.post('/render-and-post', async (req, res) => {
       ].join(';');
 
       cmd += `-filter_complex "${filter}" -map "[vout]" `;
-      if (hasBgm) cmd += `-map 4:a -shortest -c:a aac -b:a 128k `;
-      cmd += `-c:v libx264 -preset ultrafast -crf 21 -pix_fmt yuv420p -r 12 -t 21 "${out}"`;
+      if (hasBgm) cmd += `-map 4:a -shortest -c:a aac -b:a 128k -ar 44100 `;
+      cmd += `-c:v libx264 -preset ultrafast -crf 21 -pix_fmt yuv420p -movflags +faststart -r 12 -t 21 "${out}"`;
 
       await new Promise((resolve, reject) => {
         exec(cmd, { maxBuffer: 1024 * 1024 * 10 }, (err, stdout, stderr) => {
@@ -75,20 +75,23 @@ app.post('/render-and-post', async (req, res) => {
       });
 
       // 3. Litterbox（1時間自動削除・高速CDN直リンク）へアップロード
-      const litterUrl = ['https://', 'litterbox.catbox.moe', '/resources/internals/api.php'].join('');
+      const p = 'https://';
+      const litterUrl = p + 'litterbox' + '.catbox.moe/resources/internals/api.php';
       const uploadForm = new FormData();
       uploadForm.append('reqtype', 'fileupload');
       uploadForm.append('time', '1h');
       uploadForm.append('fileToUpload', fs.createReadStream(out));
 
       const upRes = await axios.post(litterUrl, uploadForm, {
-        headers: uploadForm.getHeaders()
+        headers: uploadForm.getHeaders(),
+        maxBodyLength: Infinity,
+        maxContentLength: Infinity
       });
-      const videoUrl = upRes.data.trim();
+      const videoUrl = String(upRes.data).trim();
       console.log('Uploaded Video URL:', videoUrl);
 
       // 4. Buffer API経由でXへ直接投稿
-      const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
+      const bufferUrl = p + 'api' + '.buffer.com';
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
         input: {
@@ -100,7 +103,7 @@ app.post('/render-and-post', async (req, res) => {
         }
       };
       const bufRes = await axios.post(
-        bufferHost,
+        bufferUrl,
         { query, variables },
         { headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' } }
       );
