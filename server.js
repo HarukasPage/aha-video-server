@@ -18,58 +18,40 @@ async function downloadFile(url, dest) {
   });
 }
 
-async function uploadVideoWithFallback(filePath) {
+async function uploadVideoForBuffer(filePath) {
   const scheme = 'https://';
 
-  // 第1候補：Litterbox (1時間自動削除)
+  // 第1候補：Uguu.se（登録不要・直リンクMP4・Buffer互換）
   try {
-    const host1 = ['litterbox', 'catbox', 'moe'].join('.');
+    const host1 = ['uguu', 'se'].join('.');
     const form1 = new FormData();
-    form1.append('reqtype', 'fileupload');
-    form1.append('time', '1h');
-    form1.append('fileToUpload', fs.createReadStream(filePath));
-    const res1 = await axios.post(`${scheme}${host1}/resources/internals/api.php`, form1, {
+    form1.append('files[]', fs.createReadStream(filePath), { filename: 'aha_video.mp4', contentType: 'video/mp4' });
+    const res1 = await axios.post(`${scheme}${host1}/upload`, form1, {
       headers: form1.getHeaders(),
       maxBodyLength: Infinity,
       maxContentLength: Infinity,
       timeout: 30000
     });
-    const url1 = String(res1.data).trim();
-    if (url1.startsWith('http')) return url1;
+    if (res1.data && res1.data.files && res1.data.files[0] && res1.data.files[0].url) {
+      return res1.data.files[0].url;
+    }
   } catch (e) {
-    console.log('Litterbox failed, trying Catbox fallback...');
+    console.log('Uguu failed, trying tmpfiles fallback...');
   }
 
-  // 第2候補：Catbox 本体
-  try {
-    const host2 = ['catbox', 'moe'].join('.');
-    const form2 = new FormData();
-    form2.append('reqtype', 'fileupload');
-    form2.append('fileToUpload', fs.createReadStream(filePath));
-    const res2 = await axios.post(`${scheme}${host2}/user/api.php`, form2, {
-      headers: form2.getHeaders(),
-      maxBodyLength: Infinity,
-      maxContentLength: Infinity,
-      timeout: 30000
-    });
-    const url2 = String(res2.data).trim();
-    if (url2.startsWith('http')) return url2;
-  } catch (e) {
-    console.log('Catbox failed, trying 0x0.st fallback...');
-  }
-
-  // 第3候補：0x0.st
-  const host3 = ['0x0', 'st'].join('.');
-  const form3 = new FormData();
-  form3.append('file', fs.createReadStream(filePath));
-  const res3 = await axios.post(`${scheme}${host3}`, form3, {
-    headers: { ...form3.getHeaders(), 'User-Agent': 'curl/8.0.0' },
+  // 第2候補：tmpfiles.org（/dl/ 直リンク変換）
+  const host2 = ['tmpfiles', 'org'].join('.');
+  const form2 = new FormData();
+  form2.append('file', fs.createReadStream(filePath), { filename: 'aha_video.mp4', contentType: 'video/mp4' });
+  const res2 = await axios.post(`${scheme}${host2}/api/v1/upload`, form2, {
+    headers: form2.getHeaders(),
     maxBodyLength: Infinity,
     maxContentLength: Infinity,
     timeout: 30000
   });
-  const url3 = String(res3.data).trim();
-  if (url3.startsWith('http')) return url3;
+  if (res2.data && res2.data.data && res2.data.data.url) {
+    return res2.data.data.url.replace(`${host2}/`, `${host2}/dl/`);
+  }
 
   throw new Error('All upload hosts failed');
 }
@@ -132,8 +114,8 @@ app.post('/render-and-post', async (req, res) => {
         });
       });
 
-      // 3. 3段階自動フォールバック付きアップロード
-      const videoUrl = await uploadVideoWithFallback(out);
+      // 3. Buffer互換の直リンクMP4へアップロード
+      const videoUrl = await uploadVideoForBuffer(out);
       console.log('Uploaded Video URL:', videoUrl);
 
       // 4. Buffer API経由でXへ直接投稿
