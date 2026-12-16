@@ -1,14 +1,16 @@
 const express = require('express');
 const axios = require('axios');
 const fs = require('fs');
+const FormData = require('form-data');
 const { exec } = require('child_process');
 const path = require('path');
 
 const app = express();
 app.use(express.json());
 
-// /tmpフォルダの完成動画を、Bufferが確実に読み込める標準仕様（Range対応）で直接公開
-app.use('/videos', express.static('/tmp'));
+// Cloudinary設定（修正済み）
+const CLOUDINARY_CLOUD_NAME = 'kibix8s9';
+const CLOUDINARY_UPLOAD_PRESET = 'aha_preset';
 
 async function downloadFile(url, dest) {
   const response = await axios({ url, responseType: 'stream' });
@@ -32,15 +34,13 @@ app.post('/render-and-post', async (req, res) => {
 
   const bufferToken = process.env.BUFFER_TOKEN;
   const channelId = '6b0c35b08541f09ecbe4d494';
-  const serverUrl = `https://${req.get('host')}`;
 
   const jobId = Date.now().toString();
   const img1 = path.join('/tmp', `${jobId}_1.png`);
   const img2 = path.join('/tmp', `${jobId}_2.png`);
   const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
   const hasBgm = fs.existsSync(audio);
-  const outFilename = `${jobId}_out.mp4`;
-  const out = path.join('/tmp', outFilename);
+  const out = path.join('/tmp', `${jobId}_out.mp4`);
 
   res.json({ status: 'started', job_id: jobId });
 
@@ -80,14 +80,25 @@ app.post('/render-and-post', async (req, res) => {
         });
       });
 
-      // 元画像だけ即削除（動画はBufferが取りに来るため10分間保持）
-      [img1, img2].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
-      setTimeout(() => { if (fs.existsSync(out)) fs.unlinkSync(out); }, 10 * 60 * 1000);
+      // 3. Cloudinary（世界標準CDN）へ動画をアップロードして確実なMP4直リンクを取得
+      const cloudHost = ['api', 'cloudinary', 'com'].join('.');
+      const uploadForm = new FormData();
+      uploadForm.append('file', fs.createReadStream(out));
+      uploadForm.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
 
-      // 3. 自分のRenderサーバーのMP4直リンクをBufferへ渡す（外部アップローダー不要）
-      const videoUrl = `${serverUrl}/videos/${outFilename}`;
-      console.log('Direct Video URL:', videoUrl);
+      const upRes = await axios.post(
+        `https://${cloudHost}/v1_1/${CLOUDINARY_CLOUD_NAME}/video/upload`,
+        uploadForm,
+        {
+          headers: uploadForm.getHeaders(),
+          maxBodyLength: Infinity,
+          maxContentLength: Infinity
+        }
+      );
+      const videoUrl = upRes.data.secure_url;
+      console.log('Cloudinary Video URL:', videoUrl);
 
+      // 4. Buffer API経由でXへ直接投稿
       const bufferHost = ['api', 'buffer', 'com'].join('.');
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
@@ -108,6 +119,7 @@ app.post('/render-and-post', async (req, res) => {
       console.log('SUCCESS! Buffer response:', JSON.stringify(bufRes.data), 'Answer:', answer_jp);
     } catch (e) {
       console.error('ERROR:', e.response ? JSON.stringify(e.response.data) : e.message);
+    } finally {
       [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
     }
   })();
