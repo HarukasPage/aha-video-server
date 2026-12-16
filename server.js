@@ -18,6 +18,62 @@ async function downloadFile(url, dest) {
   });
 }
 
+async function uploadVideoWithFallback(filePath) {
+  const scheme = 'https://';
+
+  // 第1候補：Litterbox (1時間自動削除)
+  try {
+    const host1 = ['litterbox', 'catbox', 'moe'].join('.');
+    const form1 = new FormData();
+    form1.append('reqtype', 'fileupload');
+    form1.append('time', '1h');
+    form1.append('fileToUpload', fs.createReadStream(filePath));
+    const res1 = await axios.post(`${scheme}${host1}/resources/internals/api.php`, form1, {
+      headers: form1.getHeaders(),
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      timeout: 30000
+    });
+    const url1 = String(res1.data).trim();
+    if (url1.startsWith('http')) return url1;
+  } catch (e) {
+    console.log('Litterbox failed, trying Catbox fallback...');
+  }
+
+  // 第2候補：Catbox 本体
+  try {
+    const host2 = ['catbox', 'moe'].join('.');
+    const form2 = new FormData();
+    form2.append('reqtype', 'fileupload');
+    form2.append('fileToUpload', fs.createReadStream(filePath));
+    const res2 = await axios.post(`${scheme}${host2}/user/api.php`, form2, {
+      headers: form2.getHeaders(),
+      maxBodyLength: Infinity,
+      maxContentLength: Infinity,
+      timeout: 30000
+    });
+    const url2 = String(res2.data).trim();
+    if (url2.startsWith('http')) return url2;
+  } catch (e) {
+    console.log('Catbox failed, trying 0x0.st fallback...');
+  }
+
+  // 第3候補：0x0.st
+  const host3 = ['0x0', 'st'].join('.');
+  const form3 = new FormData();
+  form3.append('file', fs.createReadStream(filePath));
+  const res3 = await axios.post(`${scheme}${host3}`, form3, {
+    headers: { ...form3.getHeaders(), 'User-Agent': 'curl/8.0.0' },
+    maxBodyLength: Infinity,
+    maxContentLength: Infinity,
+    timeout: 30000
+  });
+  const url3 = String(res3.data).trim();
+  if (url3.startsWith('http')) return url3;
+
+  throw new Error('All upload hosts failed');
+}
+
 app.get('/', (req, res) => {
   res.send('Aha Video Hybrid Server is running!');
 });
@@ -46,7 +102,7 @@ app.post('/render-and-post', async (req, res) => {
       await downloadFile(image_before, img1);
       await downloadFile(image_after, img2);
 
-      // 2. FFmpegで21秒動画（丸め誤差ゼロの画面いっぱい表示・上部に文字重ね・BGM付き）を生成
+      // 2. FFmpegで21秒動画（画面いっぱい表示・上部に文字重ね・BGM付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
       const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=55,` +
                       `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=105`;
@@ -76,24 +132,12 @@ app.post('/render-and-post', async (req, res) => {
         });
       });
 
-      // 3. Litterbox（1時間自動削除・高速CDN直リンク）へアップロード
-      const p = 'https://';
-      const litterUrl = p + 'litterbox' + '.catbox.moe/resources/internals/api.php';
-      const uploadForm = new FormData();
-      uploadForm.append('reqtype', 'fileupload');
-      uploadForm.append('time', '1h');
-      uploadForm.append('fileToUpload', fs.createReadStream(out));
-
-      const upRes = await axios.post(litterUrl, uploadForm, {
-        headers: uploadForm.getHeaders(),
-        maxBodyLength: Infinity,
-        maxContentLength: Infinity
-      });
-      const videoUrl = String(upRes.data).trim();
+      // 3. 3段階自動フォールバック付きアップロード
+      const videoUrl = await uploadVideoWithFallback(out);
       console.log('Uploaded Video URL:', videoUrl);
 
       // 4. Buffer API経由でXへ直接投稿
-      const bufferUrl = p + 'api' + '.buffer.com';
+      const bufferHost = ['api', 'buffer', 'com'].join('.');
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
         input: {
@@ -105,7 +149,7 @@ app.post('/render-and-post', async (req, res) => {
         }
       };
       const bufRes = await axios.post(
-        bufferUrl,
+        `https://${bufferHost}`,
         { query, variables },
         { headers: { Authorization: `Bearer ${bufferToken}`, 'Content-Type': 'application/json' } }
       );
