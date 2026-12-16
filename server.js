@@ -1,12 +1,14 @@
 const express = require('express');
 const axios = require('axios');
 const fs = require('fs');
-const FormData = require('form-data');
 const { exec } = require('child_process');
 const path = require('path');
 
 const app = express();
 app.use(express.json());
+
+// /tmpフォルダの完成動画を、Bufferが確実に読み込める標準仕様（Range対応）で直接公開
+app.use('/videos', express.static('/tmp'));
 
 async function downloadFile(url, dest) {
   const response = await axios({ url, responseType: 'stream' });
@@ -16,44 +18,6 @@ async function downloadFile(url, dest) {
     writer.on('finish', resolve);
     writer.on('error', reject);
   });
-}
-
-async function uploadVideoForBuffer(filePath) {
-  const scheme = 'https://';
-
-  // 第1候補：Uguu.se（登録不要・直リンクMP4・Buffer互換）
-  try {
-    const host1 = ['uguu', 'se'].join('.');
-    const form1 = new FormData();
-    form1.append('files[]', fs.createReadStream(filePath), { filename: 'aha_video.mp4', contentType: 'video/mp4' });
-    const res1 = await axios.post(`${scheme}${host1}/upload`, form1, {
-      headers: form1.getHeaders(),
-      maxBodyLength: Infinity,
-      maxContentLength: Infinity,
-      timeout: 30000
-    });
-    if (res1.data && res1.data.files && res1.data.files[0] && res1.data.files[0].url) {
-      return res1.data.files[0].url;
-    }
-  } catch (e) {
-    console.log('Uguu failed, trying tmpfiles fallback...');
-  }
-
-  // 第2候補：tmpfiles.org（/dl/ 直リンク変換）
-  const host2 = ['tmpfiles', 'org'].join('.');
-  const form2 = new FormData();
-  form2.append('file', fs.createReadStream(filePath), { filename: 'aha_video.mp4', contentType: 'video/mp4' });
-  const res2 = await axios.post(`${scheme}${host2}/api/v1/upload`, form2, {
-    headers: form2.getHeaders(),
-    maxBodyLength: Infinity,
-    maxContentLength: Infinity,
-    timeout: 30000
-  });
-  if (res2.data && res2.data.data && res2.data.data.url) {
-    return res2.data.data.url.replace(`${host2}/`, `${host2}/dl/`);
-  }
-
-  throw new Error('All upload hosts failed');
 }
 
 app.get('/', (req, res) => {
@@ -68,13 +32,15 @@ app.post('/render-and-post', async (req, res) => {
 
   const bufferToken = process.env.BUFFER_TOKEN;
   const channelId = '6b0c35b08541f09ecbe4d494';
+  const serverUrl = `https://${req.get('host')}`;
 
   const jobId = Date.now().toString();
   const img1 = path.join('/tmp', `${jobId}_1.png`);
   const img2 = path.join('/tmp', `${jobId}_2.png`);
   const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
   const hasBgm = fs.existsSync(audio);
-  const out = path.join('/tmp', `${jobId}_out.mp4`);
+  const outFilename = `${jobId}_out.mp4`;
+  const out = path.join('/tmp', outFilename);
 
   res.json({ status: 'started', job_id: jobId });
 
@@ -84,19 +50,19 @@ app.post('/render-and-post', async (req, res) => {
       await downloadFile(image_before, img1);
       await downloadFile(image_after, img2);
 
-      // 2. FFmpegで21秒動画（画面いっぱい表示・上部に文字重ね・BGM付き）を生成
+      // 2. FFmpegで21秒動画（486x864・画面いっぱい表示・BGM付き）を生成
       const fontPath = '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc';
-      const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=55,` +
-                      `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=38:borderw=4:bordercolor=black:x=(w-text_w)/2:y=105`;
+      const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=45,` +
+                      `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=88`;
 
-      const fitScale = `scale=578:1026:force_original_aspect_ratio=increase,crop=576:1024`;
+      const fitScale = `scale=488:866:force_original_aspect_ratio=increase,crop=486:864`;
 
-      let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=576x1024:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
+      let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=486x864:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) cmd += `-stream_loop -1 -i "${audio}" `;
 
       const filter = [
         `[0:v]fps=12,${fitScale},setsar=1,${topText}[v_intro]`,
-        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=78:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
+        `[1:v]setsar=1,${topText},drawtext=fontfile='${fontPath}':text='START':fontcolor=white:fontsize=66:x=(w-text_w)/2:y=(h-text_h)/2[v_start]`,
         `[2:v]fps=12,${fitScale},setsar=1[v_b]`,
         `[3:v]fps=12,${fitScale},setsar=1[v_a]`,
         `[v_b][v_a]blend=all_expr='A*(1-T/17.5)+B*(T/17.5)'[v_aha]`,
@@ -114,11 +80,14 @@ app.post('/render-and-post', async (req, res) => {
         });
       });
 
-      // 3. Buffer互換の直リンクMP4へアップロード
-      const videoUrl = await uploadVideoForBuffer(out);
-      console.log('Uploaded Video URL:', videoUrl);
+      // 元画像だけ即削除（動画はBufferが取りに来るため10分間保持）
+      [img1, img2].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
+      setTimeout(() => { if (fs.existsSync(out)) fs.unlinkSync(out); }, 10 * 60 * 1000);
 
-      // 4. Buffer API経由でXへ直接投稿
+      // 3. 自分のRenderサーバーのMP4直リンクをBufferへ渡す（外部アップローダー不要）
+      const videoUrl = `${serverUrl}/videos/${outFilename}`;
+      console.log('Direct Video URL:', videoUrl);
+
       const bufferHost = ['api', 'buffer', 'com'].join('.');
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
@@ -139,7 +108,6 @@ app.post('/render-and-post', async (req, res) => {
       console.log('SUCCESS! Buffer response:', JSON.stringify(bufRes.data), 'Answer:', answer_jp);
     } catch (e) {
       console.error('ERROR:', e.response ? JSON.stringify(e.response.data) : e.message);
-    } finally {
       [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
     }
   })();
