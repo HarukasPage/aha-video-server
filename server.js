@@ -13,6 +13,7 @@ app.get('/videos/:filename', (req, res) => {
   if (!fs.existsSync(filePath)) {
     return res.status(404).send('Video not found');
   }
+  res.setHeader('Content-Type', 'video/mp4');
   res.sendFile(filePath);
 });
 
@@ -38,7 +39,7 @@ app.post('/render-and-post', async (req, res) => {
 
   const bufferToken = process.env.BUFFER_TOKEN;
   const channelId = '6b0c35b08541f09ecbe4d494';
-  const serverBaseUrl = 'https://onrender.com';
+  const serverBaseUrl = `https://${req.get('host')}`;
 
   const jobId = Date.now().toString();
   const img1 = path.join('/tmp', `${jobId}_1.png`);
