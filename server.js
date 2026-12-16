@@ -1,21 +1,12 @@
 const express = require('express');
 const axios = require('axios');
 const fs = require('fs');
+const FormData = require('form-data');
 const { exec } = require('child_process');
 const path = require('path');
 
 const app = express();
 app.use(express.json());
-
-// 完成したMP4動画をBufferから直接読み込めるように公開するルート
-app.get('/videos/:filename', (req, res) => {
-  const filePath = path.join('/tmp', path.basename(req.params.filename));
-  if (!fs.existsSync(filePath)) {
-    return res.status(404).send('Video not found');
-  }
-  res.setHeader('Content-Type', 'video/mp4');
-  res.sendFile(filePath);
-});
 
 async function downloadFile(url, dest) {
   const response = await axios({ url, responseType: 'stream' });
@@ -39,15 +30,13 @@ app.post('/render-and-post', async (req, res) => {
 
   const bufferToken = process.env.BUFFER_TOKEN;
   const channelId = '6b0c35b08541f09ecbe4d494';
-  const serverBaseUrl = `https://${req.get('host')}`;
 
   const jobId = Date.now().toString();
   const img1 = path.join('/tmp', `${jobId}_1.png`);
   const img2 = path.join('/tmp', `${jobId}_2.png`);
   const audio = path.join(__dirname, '親愛なる仲間たちとのメモリー的なBGM_2.mp3');
   const hasBgm = fs.existsSync(audio);
-  const outFilename = `${jobId}_out.mp4`;
-  const out = path.join('/tmp', outFilename);
+  const out = path.join('/tmp', `${jobId}_out.mp4`);
 
   res.json({ status: 'started', job_id: jobId });
 
@@ -85,12 +74,20 @@ app.post('/render-and-post', async (req, res) => {
         });
       });
 
-      // 元画像だけ先に削除（完成動画はBufferが取りに来るため10分間残す）
-      [img1, img2].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
-      setTimeout(() => { if (fs.existsSync(out)) fs.unlinkSync(out); }, 10 * 60 * 1000);
+      // 3. Litterbox（1時間自動削除・高速CDN直リンク）へアップロード
+      const litterUrl = ['https://', 'litterbox.catbox.moe', '/resources/internals/api.php'].join('');
+      const uploadForm = new FormData();
+      uploadForm.append('reqtype', 'fileupload');
+      uploadForm.append('time', '1h');
+      uploadForm.append('fileToUpload', fs.createReadStream(out));
 
-      // 3. 自分のRenderサーバーの直リンクURLをBufferへ渡す
-      const videoUrl = `${serverBaseUrl}/videos/${outFilename}`;
+      const upRes = await axios.post(litterUrl, uploadForm, {
+        headers: uploadForm.getHeaders()
+      });
+      const videoUrl = upRes.data.trim();
+      console.log('Uploaded Video URL:', videoUrl);
+
+      // 4. Buffer API経由でXへ直接投稿
       const bufferHost = ['https://', 'api.', 'buffer.com'].join('');
       const query = `mutation CreatePost($input: CreatePostInput!) { createPost(input: $input) { ... on PostActionSuccess { post { id } } ... on MutationError { message } } }`;
       const variables = {
@@ -111,6 +108,7 @@ app.post('/render-and-post', async (req, res) => {
       console.log('SUCCESS! Buffer response:', JSON.stringify(bufRes.data), 'Answer:', answer_jp);
     } catch (e) {
       console.error('ERROR:', e.response ? JSON.stringify(e.response.data) : e.message);
+    } finally {
       [img1, img2, out].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
     }
   })();
