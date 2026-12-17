@@ -4,7 +4,6 @@ const fs = require('fs');
 const FormData = require('form-data');
 const { exec } = require('child_process');
 const path = require('path');
-const { google } = require('googleapis');
 
 const app = express();
 app.use(express.json());
@@ -22,34 +21,56 @@ async function downloadFile(url, dest) {
   });
 }
 
-async function uploadToYouTube(videoPath, answerJp) {
-  const oauth2Client = new google.auth.OAuth2(
-    process.env.YOUTUBE_CLIENT_ID,
-    process.env.YOUTUBE_CLIENT_SECRET,
-    'https://google.com'
-  );
-  oauth2Client.setCredentials({ refresh_token: process.env.YOUTUBE_REFRESH_TOKEN });
-
-  const youtube = google.youtube({ version: 'v3', auth: oauth2Client });
-  const res = await youtube.videos.insert({
-    part: ['snippet', 'status'],
-    requestBody: {
-      snippet: {
-        title: '【旅するハルカのアハ体験クイズ】どこが変わったかわかりますか？ #Shorts',
-        description: `ハルカが日本の観光名所の旅先でどこか一部だけが変化する異変を体験！\nどこが変わったかわかりますか？\n\n#アハ体験 #間違い探し #クイズ #Shorts`,
-        tags: ['アハ体験', '間違い探し', 'クイズ', 'Shorts'],
-        categoryId: '24'
-      },
-      status: {
-        privacyStatus: 'public',
-        selfDeclaredMadeForKids: false
-      }
-    },
-    media: {
-      body: fs.createReadStream(videoPath)
-    }
+// 巨大ライブラリを使わずaxiosだけでYouTubeへ直接アップロード（メモリ消費ゼロ）
+async function uploadToYouTubeLite(videoPath) {
+  const oauthHost = ['oauth2', 'googleapis', 'com'].join('.');
+  const tokenRes = await axios.post(`https://${oauthHost}/token`, {
+    client_id: process.env.YOUTUBE_CLIENT_ID,
+    client_secret: process.env.YOUTUBE_CLIENT_SECRET,
+    refresh_token: process.env.YOUTUBE_REFRESH_TOKEN,
+    grant_type: 'refresh_token'
   });
-  return res.data.id;
+  const accessToken = tokenRes.data.access_token;
+
+  const ytHost = ['www', 'googleapis', 'com'].join('.');
+  const metadata = {
+    snippet: {
+      title: '【旅するハルカのアハ体験クイズ】どこが変わったかわかりますか？ #Shorts',
+      description: 'ハルカが日本の観光名所の旅先でどこか一部だけが変化する異変を体験！\nどこが変わったかわかりますか？\n\n#アハ体験 #間違い探し #クイズ #Shorts',
+      tags: ['アハ体験', '間違い探し', 'クイズ', 'Shorts'],
+      categoryId: '24'
+    },
+    status: {
+      privacyStatus: 'public',
+      selfDeclaredMadeForKids: false
+    }
+  };
+
+  // Resumable Upload セッション開始
+  const initRes = await axios.post(
+    `https://${ytHost}/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status`,
+    metadata,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': 'video/mp4',
+        'X-Upload-Content-Length': fs.statSync(videoPath).size
+      }
+    }
+  );
+
+  const uploadUrl = initRes.headers.location;
+  const uploadRes = await axios.put(uploadUrl, fs.createReadStream(videoPath), {
+    headers: {
+      'Content-Type': 'video/mp4',
+      'Content-Length': fs.statSync(videoPath).size
+    },
+    maxBodyLength: Infinity,
+    maxContentLength: Infinity
+  });
+
+  return uploadRes.data.id;
 }
 
 app.get('/', (req, res) => {
@@ -83,7 +104,6 @@ app.post('/render-and-post', async (req, res) => {
       const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=25,` +
                       `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=62`;
 
-      // 左右を一切切り抜かず、元画像の全体（2:3）をそのまま表示
       const fitScale = `scale=486:864:force_original_aspect_ratio=decrease,pad=486:864:(ow-iw)/2:(oh-ih)/2:black`;
 
       let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=486x864:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
@@ -108,6 +128,9 @@ app.post('/render-and-post', async (req, res) => {
           else resolve();
         });
       });
+
+      // 元画像を先に削除してメモリ・ディスクを解放
+      [img1, img2].forEach(f => { if (fs.existsSync(f)) fs.unlinkSync(f); });
 
       // 1. Cloudinaryへアップロード＆X（Buffer）へ投稿
       const cloudHost = ['api', 'cloudinary', 'com'].join('.');
@@ -140,9 +163,9 @@ app.post('/render-and-post', async (req, res) => {
       );
       console.log('X Posted:', JSON.stringify(bufRes.data));
 
-      // 2. YouTubeショートへ直接アップロード
+      // 2. YouTubeショートへ直接アップロード（超軽量版）
       if (process.env.YOUTUBE_REFRESH_TOKEN) {
-        const ytVideoId = await uploadToYouTube(out, answer_jp);
+        const ytVideoId = await uploadToYouTubeLite(out);
         console.log('YouTube Shorts Posted! Video ID:', ytVideoId, 'Answer:', answer_jp);
       }
     } catch (e) {
