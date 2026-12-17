@@ -55,7 +55,7 @@ app.post('/render-and-post', async (req, res) => {
       const topText = `drawtext=fontfile='${fontPath}':text='どこか1つが変わるよ':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=45,` +
                       `drawtext=fontfile='${fontPath}':text='わかるかな？':fontcolor=white:fontsize=32:borderw=3:bordercolor=black:x=(w-text_w)/2:y=88`;
 
-      const fitScale = `scale=488:866:force_original_aspect_ratio=increase,crop=486:864`;
+      const fitScale = `scale=486:864:force_original_aspect_ratio=decrease,pad=486:864:(ow-iw)/2:(oh-ih)/2:black`;
 
       let cmd = `ffmpeg -y -threads 1 -loop 1 -t 2 -i "${img2}" -f lavfi -t 1.5 -i "color=c=black:s=486x864:r=12" -loop 1 -t 17.5 -i "${img1}" -loop 1 -t 17.5 -i "${img2}" `;
       if (hasBgm) cmd += `-stream_loop -1 -i "${audio}" `;
